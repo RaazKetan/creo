@@ -12,7 +12,7 @@ permissions:
 jobs:
   build:
     name: Build on a clean Mac
-    runs-on: macos-latest
+    runs-on: macos-15-intel   # its own pool; the arm64 one (macos-latest) ran out of machines
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 

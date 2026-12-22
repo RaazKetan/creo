@@ -9,17 +9,17 @@ permissions:
 
 jobs:
   release:
-    runs-on: macos-latest
+    runs-on: macos-15-intel   # its own pool; the arm64 one (macos-latest) ran out of machines
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
-      # Universal, because the runner is Apple Silicon but the zip is what
-      # Intel Macs download through the cask.
+      # Universal, because the zip is what both Intel and Apple Silicon Macs
+      # download through the cask.
       - name: Build
         run: UNIVERSAL=1 ./build.sh
 
       - name: Verify it is universal
-        run: lipo -archs Creo.app/Contents/MacOS/creo | tee /dev/stderr | grep -q x86_64
+        run: lipo Creo.app/Contents/MacOS/creo -verify_arch arm64 x86_64
 
       - name: Package
         run: ditto -c -k --keepParent Creo.app Creo.app.zip
