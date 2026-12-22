@@ -741,7 +741,9 @@ final class CreoDelegate: NSObject, NSApplicationDelegate {
         NotchController.shared.statusButton = item.button
         NotchController.shared.start()
         if CommandLine.arguments.contains("--open-preview") {
-            NotchController.shared.show()
+            // macOS places the icon a moment after launch; before that the panel opens off screen.
+            // ponytail: fixed delay, watch the button's window for a move if a slow Mac misses it.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { NotchController.shared.show() }
         }
     }
 

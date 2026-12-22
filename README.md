@@ -41,6 +41,7 @@ version through Homebrew automatically; Creo then reopens itself.
 - List and search Antigravity conversations, with the tokens each one used, and open
   their project in Antigravity.
 - Jump back to an active session instead of opening a duplicate.
+- Pick a theme from the settings gear: System, Light, Dark, Creo, Midnight, Forest, or Rose.
 - Start automatically when you log in.
 - Keep session data private on your Mac.
 

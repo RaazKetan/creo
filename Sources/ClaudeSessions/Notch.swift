@@ -612,6 +612,45 @@ private struct NotchSilhouette: Shape {
     }
 }
 
+/// The panel's colours. Text is always `Color.primary`, so a theme only picks a surface, an accent,
+/// and whether macOS should draw light or dark on top. Green, orange and red keep meaning usage left.
+enum Theme: String, CaseIterable {
+    case system = "System", light = "Light", dark = "Dark"
+    case creo = "Creo", midnight = "Midnight", forest = "Forest", rose = "Rose"
+
+    /// nil follows macOS.
+    var appearance: NSAppearance? {
+        switch self {
+        case .system: return nil
+        case .light, .rose: return NSAppearance(named: .aqua)
+        case .dark, .creo, .midnight, .forest: return NSAppearance(named: .darkAqua)
+        }
+    }
+
+    func surface(_ scheme: ColorScheme) -> Color {
+        switch self {
+        case .system, .light, .dark:
+            return scheme == .dark ? Color(red: 0.025, green: 0.027, blue: 0.032)
+                                   : Color(red: 0.988, green: 0.980, blue: 0.958)
+        case .creo: return Color(red: 0.165, green: 0.065, blue: 0.025)
+        case .midnight: return Color(red: 0.040, green: 0.065, blue: 0.150)
+        case .forest: return Color(red: 0.030, green: 0.105, blue: 0.075)
+        case .rose: return Color(red: 0.992, green: 0.918, blue: 0.930)
+        }
+    }
+
+    /// Colours the service icons and marks what is selected.
+    var accent: Color {
+        switch self {
+        case .system, .light, .dark: return .primary
+        case .creo: return Color(red: 1.00, green: 0.49, blue: 0.10)   // the logo's orange
+        case .midnight: return Color(red: 0.48, green: 0.68, blue: 1.00)
+        case .forest: return Color(red: 0.45, green: 0.86, blue: 0.68)
+        case .rose: return Color(red: 0.72, green: 0.12, blue: 0.32)
+        }
+    }
+}
+
 private struct NotchView: View {
     @Environment(\.colorScheme) private var colorScheme
     @ObservedObject var state: NotchState
@@ -625,12 +664,9 @@ private struct NotchView: View {
     @State private var sessionFilter: Agent?
     @AppStorage("activeOnly") private var activeOnly = false
     @AppStorage("skipPermissions") private var skipPermissions = false
-
-    private var surface: Color {
-        colorScheme == .dark
-            ? Color(red: 0.025, green: 0.027, blue: 0.032)
-            : Color(red: 0.988, green: 0.980, blue: 0.958)
-    }
+    @AppStorage("theme") private var theme = Theme.system
+    @State private var menu: PanelMenu?
+    @State private var hoveredItem: String?
 
     private var visibleSessions: [Session] {
         sessions.filter { session in
@@ -682,7 +718,7 @@ private struct NotchView: View {
             NotchSilhouette(expansion: state.expansion,
                             detailOnLeft: state.detailOnLeft,
                             railHeight: state.railHeight)
-                .fill(surface)
+                .fill(theme.surface(colorScheme))
                 .overlay {
                     NotchSilhouette(expansion: state.expansion,
                                     detailOnLeft: state.detailOnLeft,
@@ -697,6 +733,7 @@ private struct NotchView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity,
                alignment: state.detailOnLeft ? .topTrailing : .topLeading)
         .task(id: state.refreshToken) {
+            menu = nil
             loading = true
             sessions = await Task.detached(priority: .userInitiated) { loadSessions() }.value
             loading = false
@@ -711,8 +748,11 @@ private struct NotchView: View {
         }
         .onChange(of: state.selectedService) { service in
             sessionFilter = service?.agent
+            menu = nil
         }
+        .onChange(of: theme) { NotchController.shared.apply($0) }
         .animation(.easeInOut(duration: 0.2), value: colorScheme)
+        .animation(.easeInOut(duration: 0.2), value: theme)
     }
 
     private func detailPanel(for selected: Service) -> some View {
@@ -721,7 +761,7 @@ private struct NotchView: View {
                 Image(nsImage: selected.mark)
                     .resizable()
                     .renderingMode(.template)
-                    .foregroundStyle(.primary)
+                    .foregroundStyle(theme.accent)
                     .frame(width: 16, height: 16)
                 Text(selected.title)
                     .font(.system(size: 13, weight: .semibold))
@@ -840,20 +880,14 @@ private struct NotchView: View {
                 Spacer(minLength: 0)
                 Text("v\(Update.current)")
                     .foregroundStyle(Color.primary.opacity(0.4))
-                Menu {
-                    Toggle("Run without approval prompts", isOn: $skipPermissions)
-                        .help("Applies to Claude and Codex. Codex sandbox limits still apply.")
-                    Divider()
-                    Button("Quit Creo") { NSApp.terminate(nil) }
-                } label: {
+                Button { menu = PanelMenu(session: nil, at: CGPoint(x: 340, y: 360)) } label: {
                     Image(systemName: "gearshape.fill")
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(Color.primary.opacity(0.7))
                         .frame(width: 22, height: 22)
                         .background(Color.primary.opacity(0.09), in: Circle())
                 }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
+                .buttonStyle(.plain)
                 .accessibilityLabel("Settings")
                 .help("Settings")
                 .frame(width: 22)
@@ -864,6 +898,8 @@ private struct NotchView: View {
             .frame(height: 30)
         }
         .frame(width: 340, height: 392)
+        .overlay { if let menu { panelMenu(menu) } }
+        .coordinateSpace(name: "detail")
     }
 
     private func startUpdate(_ version: String) {
@@ -908,7 +944,7 @@ private struct NotchView: View {
         Button { select(service) } label: {
             ZStack {
                 Circle().stroke(
-                    Color.primary.opacity(state.selectedService == service ? 0.32 : 0.16),
+                    state.selectedService == service ? theme.accent.opacity(0.32) : Color.primary.opacity(0.16),
                     lineWidth: 2
                 )
                 if let usage = state.usage[service] {
@@ -922,7 +958,7 @@ private struct NotchView: View {
                     .resizable()
                     .interpolation(.high)
                     .renderingMode(.template)
-                    .foregroundStyle(.primary)
+                    .foregroundStyle(theme.accent)
                     .frame(width: 26, height: 26)
             }
             .frame(width: 42, height: 42)
@@ -1040,7 +1076,7 @@ private struct NotchView: View {
     private func filterButton(_ label: String, agent: Agent?) -> some View {
         Button { sessionFilter = agent } label: {
             Text(label)
-                .foregroundStyle(sessionFilter == agent ? Color.primary : Color.primary.opacity(0.55))
+                .foregroundStyle(sessionFilter == agent ? theme.accent : Color.primary.opacity(0.55))
                 .fontWeight(sessionFilter == agent ? .semibold : .regular)
         }
         .buttonStyle(.plain)
@@ -1091,25 +1127,139 @@ private struct NotchView: View {
         }
         .buttonStyle(.plain)
         .disabled(!session.exists)
-        .contextMenu {
-            Button("Rename…") {
-                if promptToRename(session) { state.refreshToken += 1 }
-            }
-            // Antigravity keeps its own record of a conversation; trashing one file leaves it listed.
-            if session.agent != .antigravity {
-                Button("Move to Trash…", role: .destructive) {
-                    if confirmAndTrash(session) { state.refreshToken += 1 }
+        .overlay {
+            GeometryReader { row in
+                RightClickCatcher { point in
+                    let origin = row.frame(in: .named("detail")).origin
+                    menu = PanelMenu(session: session, at: CGPoint(x: origin.x + point.x, y: origin.y + point.y))
                 }
             }
-            Button("Copy session id") {
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(session.sessionID, forType: .string)
-            }
-            Button("Show in Finder") {
-                NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: session.id)])
-            }
+        }
+        // VoiceOver can't right-click, so it gets the same list as actions.
+        .accessibilityActions {
+            ForEach(menuItems(session), id: \.title) { item in Button(item.title, action: item.action) }
         }
     }
+
+    private func menuItems(_ session: Session) -> [MenuItem] {
+        var items = [MenuItem(title: "Rename…") { if promptToRename(session) { state.refreshToken += 1 } }]
+        // Antigravity keeps its own record of a conversation; trashing one file leaves it listed.
+        if session.agent != .antigravity {
+            items.append(MenuItem(title: "Move to Trash…") { if confirmAndTrash(session) { state.refreshToken += 1 } })
+        }
+        items.append(MenuItem(title: "Copy session id") {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(session.sessionID, forType: .string)
+        })
+        items.append(MenuItem(title: "Show in Finder") {
+            NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: session.id)])
+        })
+        return items
+    }
+
+    private var settingsItems: [MenuItem] {
+        // Picking a theme leaves the menu open, so you can try a few.
+        Theme.allCases.map { choice in
+            MenuItem(title: choice.rawValue, checked: theme == choice, staysOpen: true) { theme = choice }
+        } + [
+            MenuItem(title: "Run without approval prompts", checked: skipPermissions, startsGroup: true,
+                     help: "Applies to Claude and Codex. Codex sandbox limits still apply.") { skipPermissions.toggle() },
+            MenuItem(title: "Quit Creo", checked: false, startsGroup: true) { NSApp.terminate(nil) },
+        ]
+    }
+
+    /// Drawn in the panel because macOS menus can't take the theme's colours.
+    private func panelMenu(_ open: PanelMenu) -> some View {
+        let items = open.session.map(menuItems) ?? settingsItems
+        let size = CGSize(width: open.session == nil ? 220 : 150,
+                          height: CGFloat(items.count) * 26 + CGFloat(items.filter(\.startsGroup).count) * 9 + 10)
+        return ZStack(alignment: .topLeading) {
+            // Clicking anywhere else, or Escape, closes it.
+            Button { menu = nil } label: { Color.clear.contentShape(Rectangle()) }
+                .buttonStyle(.plain)
+                .keyboardShortcut(.cancelAction)
+                .accessibilityLabel("Close menu")
+            VStack(spacing: 0) {
+                ForEach(items, id: \.title) { item in
+                    if item.startsGroup {
+                        Rectangle().fill(Color.primary.opacity(0.13)).frame(height: 1)
+                            .padding(.horizontal, 9).padding(.vertical, 4)
+                    }
+                    Button {
+                        if !item.staysOpen { menu = nil }
+                        item.action()
+                    } label: {
+                        HStack(spacing: 6) {
+                            if let checked = item.checked {
+                                Image(systemName: "checkmark")
+                                    .font(.system(size: 10, weight: .semibold))
+                                    .foregroundStyle(theme.accent)
+                                    .opacity(checked ? 1 : 0)
+                                    .frame(width: 12)
+                            }
+                            Text(item.title).lineLimit(1)
+                        }
+                            .font(.system(size: 12))
+                            .padding(.horizontal, 9)
+                            .frame(maxWidth: .infinity, minHeight: 26, alignment: .leading)
+                            .background(hoveredItem == item.title ? theme.accent.opacity(0.2) : .clear,
+                                        in: RoundedRectangle(cornerRadius: 6))
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help(item.help)
+                    .accessibilityAddTraits(item.checked == true ? .isSelected : [])
+                    .onHover { inside in
+                        if inside { hoveredItem = item.title } else if hoveredItem == item.title { hoveredItem = nil }
+                    }
+                }
+            }
+            .foregroundStyle(.primary)
+            .padding(5)
+            .frame(width: size.width, height: size.height)
+            .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 10))
+            .background(theme.surface(colorScheme), in: RoundedRectangle(cornerRadius: 10))
+            .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.primary.opacity(0.18), lineWidth: 1))
+            .shadow(color: .black.opacity(0.3), radius: 8, y: 3)
+            // Kept inside the 340 × 392 panel, which would clip it.
+            .offset(x: min(open.at.x, 340 - size.width - 8), y: min(open.at.y, (open.session == nil ? 360 : 384) - size.height))
+        }
+    }
+}
+
+/// An open menu: a session's, or the settings when there is no session.
+private struct PanelMenu {
+    let session: Session?
+    let at: CGPoint
+}
+
+private struct MenuItem {
+    let title: String
+    var checked: Bool?
+    var startsGroup = false
+    var staysOpen = false
+    var help = ""
+    let action: () -> Void
+}
+
+/// Takes right-clicks and control-clicks and lets every other event through to the row.
+private struct RightClickCatcher: NSViewRepresentable {
+    let action: (CGPoint) -> Void
+
+    final class Catcher: NSView {
+        var action: (CGPoint) -> Void = { _ in }
+        override var isFlipped: Bool { true }
+        override func hitTest(_ point: NSPoint) -> NSView? {
+            guard let event = NSApp.currentEvent, event.type == .rightMouseDown
+                    || (event.type == .leftMouseDown && event.modifierFlags.contains(.control)) else { return nil }
+            return super.hitTest(point)
+        }
+        override func mouseDown(with event: NSEvent) { action(convert(event.locationInWindow, from: nil)) }
+        override func rightMouseDown(with event: NSEvent) { action(convert(event.locationInWindow, from: nil)) }
+    }
+
+    func makeNSView(context: Context) -> Catcher { Catcher() }
+    func updateNSView(_ view: Catcher, context: Context) { view.action = action }
 }
 
 private final class NotchPanel: NSPanel {
@@ -1144,10 +1294,14 @@ final class NotchController {
             self?.select(service)
         }))
         self.panel = panel
+        apply(UserDefaults.standard.string(forKey: "theme").flatMap(Theme.init) ?? .system)
         position(on: screen)
         state.usage[.claude] = PlanUsage.savedClaude(UserDefaults.standard.data(forKey: PlanUsage.claudeSavedKey))
         refreshUsage()
     }
+
+    /// On the panel, not the app, so the menu-bar icon keeps following the menu bar.
+    func apply(_ theme: Theme) { panel?.appearance = theme.appearance }
 
     func toggle() {
         if panel?.isVisible == true && !isHiding { hide() } else { show() }
